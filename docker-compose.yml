@@ -1,0 +1,111 @@
+version: "3.3"
+services:
+  airflow-master:
+    build:
+      context: .
+    ports:
+      - "8000:8000"
+      - "5555:5555"
+    env_file:
+      - .env
+    environment:
+      - AIRFLOW_HOME=/home/airflow
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql://airflow:airflow@database:5432/airflow
+      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
+      - AIRFLOW__CORE__BROKER_URL=redis://redis:6379/0
+      - AIRFLOW__CORE__RESULT_BACKEND=db+postgresql://airflow:airflow@database:5432/airflow
+    volumes:
+      - ./dags:/home/airflow/dags
+      - ./logs:/home/airflow/logs
+    depends_on:
+      - database
+      - redis
+    networks:
+      - airflow-network
+
+  airflow-worker:
+    build:
+      context: .
+    entrypoint: airflow celery worker
+    env_file:
+      - .env
+    environment:
+      - AIRFLOW_HOME=/home/airflow
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql://airflow:airflow@database:5432/airflow
+      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
+      - AIRFLOW__CORE__BROKER_URL=redis://redis:6379/0
+      - AIRFLOW__CORE__RESULT_BACKEND=db+postgresql://airflow:airflow@database:5432/airflow
+    volumes:
+      - ./dags:/home/airflow/dags
+    depends_on:
+      - airflow-master
+    networks:
+      - airflow-network
+
+  database:
+    image: postgres:10
+    ports:
+      - "5432:5432"
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DB=airflow
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - airflow-network
+
+  redis:
+    image: redis:6-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - airflow-network
+
+  s3:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    env_file:
+      - .env
+    command: minio server --console-address :9001 /data
+    networks:
+      - airflow-network
+
+  spark-master:
+    build:
+      context: ./spark
+    hostname: spark-master
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    environment:
+      - SPARK_MODE=master
+    networks:
+      - airflow-network
+
+  spark-worker:
+    build:
+      context: ./spark
+    depends_on:
+      - spark-master
+    ports:
+      - "8081:8081"
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER=spark://spark-master:7077
+    networks:
+      - airflow-network
+
+volumes:
+  postgres_data:
+  minio_data:
+
+networks:
+  airflow-network:
+    driver: bridge
